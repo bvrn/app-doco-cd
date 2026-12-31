@@ -1,8 +1,8 @@
 # BVRN Doco-CD controller
 
 One controller for the BVRN VPS, one `app-*` repository per application. The model, secret
-handling, cutover and rollback steps follow the
-[migration plan](https://github.com/mvangelbachtal/app-doco-cd/blob/main/MIGRATION-PLAN.md).
+handling, cutover and rollback steps are described in the [migration plan](MIGRATION-PLAN.md).
+Apply its Phase 0 before the first deployment.
 
 ## Host prerequisites
 
@@ -40,8 +40,10 @@ Copy values from the old `.env` files. Single-quote values containing `$` or `#`
 
 ## Cutover
 
-All polls start with `interval: 0`. Migrate one app at a time, `nginx-letsencrypt-proxy` first,
-then set its interval to `300`. Check `docker compose ls`: each old project name must equal
+All entries in `poll-config.yml` start commented out. Migrate one app at a time,
+`nginx-letsencrypt-proxy` first: add its repository to the GitHub App installation, deploy it,
+then uncomment its entry. The webhook deploys every installed repository, so do not add one
+before its cutover. No per-repository webhooks are needed. Check `docker compose ls`: each old project name must equal
 `name` in the app's `.doco-cd.yml`, otherwise new, empty volumes are created. Back up first and
 never use `down -v`.
 
