@@ -1,0 +1,81 @@
+x-doco-cd-host: &doco-cd-host doco-cd.bvrn.de
+
+services:
+  doco-cd:
+    image: ghcr.io/kimdre/doco-cd:0.144.0
+    container_name: doco-cd
+    restart: unless-stopped
+    depends_on:
+      apprise:
+        condition: service_healthy
+    env_file:
+      - path: /opt/doco-cd/secrets.env
+        required: false
+    environment:
+      TZ: Europe/Berlin
+      DOCO_CD_HOST: *doco-cd-host
+      GIT_AUTH_DOMAINS: "- domains: [github.com]"
+      APPRISE_API_URL: http://apprise:8000/notify
+      APPRISE_NOTIFY_LEVEL: success
+      APPRISE_NOTIFY_REPEAT_INTERVAL: 1h
+      POLL_CONFIG_FILE: /config/poll-config.yml
+      PASS_ENV: "true"
+      SELF_UPDATE_ENABLED: "false"
+    volumes:
+      - data:/data
+      - ./poll-config.yml:/config/poll-config.yml:ro
+      - /opt/doco-cd/doco-cd.private-key.pem:/run/secrets/doco-cd.private-key.pem:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - prometheus
+      - notifications
+      - controller
+    cap_drop:
+      - ALL
+  webhook-gateway:
+    image: node:26.15.1-alpine
+    restart: unless-stopped
+    user: node
+    read_only: true
+    environment:
+      VIRTUAL_HOST: *doco-cd-host
+      VIRTUAL_PORT: 8080
+      LETSENCRYPT_HOST: *doco-cd-host
+    volumes:
+      - ./webhook-gateway.js:/app/webhook-gateway.js:ro
+    command: ["node", "/app/webhook-gateway.js"]
+    expose:
+      - "8080"
+    networks:
+      - proxy
+      - controller
+    cap_drop:
+      - ALL
+  apprise:
+    image: caronc/apprise:2.4.0
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Berlin
+      APPRISE_WORKER_COUNT: 1
+    networks:
+      - notifications
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/status >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+networks:
+  prometheus:
+    external: true
+  proxy:
+    external: true
+  notifications:
+    driver: bridge
+  controller:
+    driver: bridge
+
+volumes:
+  data:
+    name: doco-cd_data
