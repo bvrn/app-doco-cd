@@ -27,78 +27,14 @@ directories until the observation period ends; **add an app to the GitHub App in
 at its cutover** (the webhook deploys every installed repo, even one that is commented out in
 `poll-config.yml`).
 
-## Phase 0: Repository readiness (before anything runs)
+## Phase 0: Repository changes (done)
 
-Already done in the app repositories: Authentik's `data`, `certs` and `custom_templates`, and
-the nginx proxy's `conf`, `certs`, `htpasswd` and `acme`, are declared as named volumes. The
-corresponding old bind-mounted data has **not** yet been copied on the server. Existing database
-and application volumes are already declared in the new repositories; see Phase 1 before
-assuming their actual names match.
+Nothing to do here. All repository changes are committed and pushed:
 
-The following changes are **still pending** in the repositories, not server commands:
-
-### 0.1 commusic-stats: imports become a named volume
-
-In `app-commusic-stats/compose.yml`:
-
-```yaml
-# importer, replaces /opt/commusic-stats/imports:/imports:ro
-      - imports:/imports:ro
-
-# top level
-volumes:
-  influxdb_data:
-  imports:
-```
-
-### 0.2 jitsi-meet: `/etc/jitsi` becomes named volumes
-
-Add to `app-jitsi-meet/docker-compose.override.yml`. Entries with the same container path replace
-the upstream bind mounts.
-
-```yaml
-# below the matching services
-  web:
-    volumes:
-      - web:/config
-      - web_crontabs:/var/spool/cron/crontabs
-      - transcripts:/usr/share/jitsi-meet/transcripts
-  prosody:
-    volumes:
-      - prosody_config:/config
-      - prosody_plugins:/prosody-plugins-custom
-  jicofo:
-    volumes:
-      - jicofo:/config
-  jvb:
-    volumes:
-      - jvb:/config
-
-# top level
-volumes:
-  web:
-  web_crontabs:
-  transcripts:
-  prosody_config:
-  prosody_plugins:
-  jicofo:
-  jvb:
-```
-
-Keep `CONFIG` in `.doco-cd.yml`; the upstream file still references it.
-
-### 0.3 pretix: allow time for the image build
-
-The default deployment timeout is 180 s. Add to `app-pretix/.doco-cd.yml`:
-
-```yaml
-timeout: 900
-```
-
-### 0.4 Commit and push
-
-Commit and push the three changed app repositories before migration. Until then, the ComMusic
-and Jitsi volume-copy instructions in Phase 4 will not match what their Compose files mount.
+- Authentik, nginx proxy, ComMusic imports and Jitsi (`/etc/jitsi`) use named volumes. The data
+  on the server is **not** copied yet; that happens per app in Phase 4.
+- pretix has a 15 minute deployment timeout for its image build.
+- Jitsi's `docker-compose.override.yml` is tracked despite the upstream `.gitignore`.
 
 ## Phase 1: Inventory the server (read-only)
 

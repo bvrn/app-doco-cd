@@ -10,7 +10,7 @@ Apply its Phase 0 before the first deployment.
 docker network create proxy       # skip networks that already exist
 docker network create prometheus
 docker network create grafana
-sudo install -d /opt/doco-cd /opt/commusic-stats/imports
+sudo install -d /opt/doco-cd
 sudo install -m 600 secrets.env.example /opt/doco-cd/secrets.env   # first setup only, then fill in
 ```
 
@@ -22,7 +22,7 @@ sudo install -m 600 secrets.env.example /opt/doco-cd/secrets.env   # first setup
   it has an explicit root route rather than relying on the default server; otherwise adding it
   may break that site. The App webhook URL is
   `https://server01.bvrn.de/doco-cd/v1/webhook`.
-- `/etc/jitsi` (existing Jitsi configuration) stays in place.
+- Keep `/etc/jitsi` until its data is copied into volumes and verified.
 - The external volume `nextcloud_nextcloud` must exist (used by monitoring).
 
 Start manually with `docker compose --project-name doco-cd up -d`. The proxy must already be running.
@@ -72,8 +72,8 @@ docker volume create <volume>
 docker run --rm -v <volume>:/target -v /old/path:/source:ro alpine cp -a /source/. /target/
 ```
 
-Also copy `commusic-stats/imports/*.csv` to `/opt/commusic-stats/imports/`. The importer
-re-imports every file there on start.
+The ComMusic CSV files and Jitsi's `/etc/jitsi` data also move into volumes, see the
+[migration plan](MIGRATION-PLAN.md).
 
 ## Notes
 
