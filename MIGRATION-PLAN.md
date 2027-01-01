@@ -114,8 +114,7 @@ docker compose -p authentik images                                     # pin 202
      delete the download. It is not the webhook secret; a client secret is not needed.
    - **Do not install it yet.** Each app repo is added to the installation at its cutover
      (Phase 4). Never add `app-doco-cd`, so the controller cannot deploy itself.
-3. Create a fine-grained token (owner `bvrn`, Contents read-only, nine app repos). Note its expiry.
-4. No per-repository webhooks: the App has one webhook, which covers every repo it is installed on.
+3. No per-repository webhooks: the App has one webhook, which covers every repo it is installed on.
 
 The proxy strips `/doco-cd/` and forwards the remaining path to the gateway. Doco-CD receives its
 normal `/v1/webhook` endpoint; it does not need a base-path setting for this endpoint. API calls
@@ -157,7 +156,6 @@ def env(app):
 values = {
     "GITHUB_APP_ID": "",
     "GITHUB_APP_PRIVATE_KEY_FILE": "/run/secrets/doco-cd.private-key.pem",
-    "GIT_ACCESS_TOKEN": "",
     "WEBHOOK_SECRET": secrets.token_hex(32),
     "GIT_COMMIT_STATUS": "true",
     "API_KEYS": '[{"key":"%s","role":"full"}]' % secrets.token_hex(32),
@@ -193,7 +191,6 @@ Then fill in by hand:
 | Variable | Value |
 | --- | --- |
 | `GITHUB_APP_ID` | App ID from the app's settings page |
-| `GIT_ACCESS_TOKEN` | Token from 2.1 |
 | `WEBHOOK_SECRET` | Generated; **required**: paste the same value into the App's **Webhook secret** field and save |
 | `API_KEYS` | Generated; its `key` is used to trigger deployments |
 | `APPRISE_NOTIFY_URLS` | Optional, e.g. a `mailtos://` URL |

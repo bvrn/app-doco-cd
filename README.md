@@ -13,8 +13,8 @@ sudo install -d /opt/doco-cd
 sudo install -m 600 secrets.env.example /opt/doco-cd/secrets.env   # first setup only, then fill in
 ```
 
-- GitHub App key at `/opt/doco-cd/doco-cd.private-key.pem`; `GITHUB_APP_ID` and a read-only
-  `GIT_ACCESS_TOKEN` covering the `bvrn/app-*` repositories in `secrets.env`.
+- GitHub App key at `/opt/doco-cd/doco-cd.private-key.pem` and `GITHUB_APP_ID` in `secrets.env`.
+  Do not also set `GIT_ACCESS_TOKEN`: Doco-CD refuses to start with both.
 - Existing HTTPS access to `server01.bvrn.de`; the proxy routes `/doco-cd/` to the gateway.
   Verify the live proxy template supports `VIRTUAL_PATH` and `VIRTUAL_DEST`, the certificate is
   valid and the path is unused before starting. If the hostname already serves a site, confirm
