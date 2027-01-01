@@ -218,6 +218,16 @@ assumptions above, stop and resolve them before enabling the App webhook.
 
 ### 2.5 Deploy helper
 
+`deploy <app>` tells Doco-CD to deploy `app-<app>` from `main` now, instead of waiting for a push
+or a poll, and then shows the log. Defining it deploys nothing; Phase 4 uses it. The API key is
+the `key` value inside `API_KEYS`, generated in 2.3 (not a GitHub credential). Show it with:
+
+```sh
+sudo sed -n 's/^API_KEYS=.*"key":"\([^"]*\)".*/\1/p' /opt/doco-cd/secrets.env
+```
+
+The function and `API_KEY` only exist in the current shell; run this again after logging in anew.
+
 ```sh
 read -rsp "Doco-CD API key: " API_KEY; export API_KEY; echo
 deploy() {
