@@ -1,8 +1,11 @@
 # BVRN migration plan: bind mounts to named volumes, manual Compose to Doco-CD
 
-Commands run on the VPS in one `bash` shell. Set these first and adjust `OLD`:
+This is a plan, not a record of server changes. The repositories are prepared locally and on
+GitHub; the server's actual project names, volumes, paths and versions must be checked before
+cutover. Commands below run on the VPS in one `bash` shell. Set these first and adjust `OLD`:
 
 ```sh
+set -o pipefail                         # fail if a database dump in a pipeline fails
 export OLD=/path/to/old/compose-dirs     # parent of authentik/, monitoring/, ...
 export CTRL=/opt/doco-cd/app-doco-cd     # controller checkout
 export BACKUP=/root/bvrn-backup
@@ -10,12 +13,29 @@ export APPS="nginx-letsencrypt-proxy linkstack limesurvey authentik commusic-sta
 sudo install -d -m 700 $BACKUP
 ```
 
+`install -d` creates a directory (like `mkdir -p`); `-m 700` makes the backup directory private.
+The other `install -d` commands prepare directories, and `install -m 600` copies the GitHub App
+private key so only its owner can read it. They do **not** install software.
+
+The backup includes database dumps, snapshots of existing named volumes and old app directories.
+It is a safety copy in case a copy, upgrade or rollback fails, not a move of the original data.
+Check available disk space first and keep a separate off-server backup; a backup on the same
+disk alone does not protect against disk loss. Test restores before relying on them.
+
 **Rules:** one app at a time; never `down -v` or `docker volume prune`; keep the old
 directories until the observation period ends; **add an app to the GitHub App installation only
 at its cutover** (the webhook deploys every installed repo, even one that is commented out in
 `poll-config.yml`).
 
-## Phase 0: Change the repositories (before anything runs)
+## Phase 0: Repository readiness (before anything runs)
+
+Already done in the app repositories: Authentik's `data`, `certs` and `custom_templates`, and
+the nginx proxy's `conf`, `certs`, `htpasswd` and `acme`, are declared as named volumes. The
+corresponding old bind-mounted data has **not** yet been copied on the server. Existing database
+and application volumes are already declared in the new repositories; see Phase 1 before
+assuming their actual names match.
+
+The following changes are **still pending** in the repositories, not server commands:
 
 ### 0.1 commusic-stats: imports become a named volume
 
@@ -77,8 +97,8 @@ timeout: 900
 
 ### 0.4 Commit and push
 
-Commit and push the three repositories. In `app-doco-cd/README.md`, replace the
-`/opt/commusic-stats/imports` instructions with a link to this plan.
+Commit and push the three changed app repositories before migration. Until then, the ComMusic
+and Jitsi volume-copy instructions in Phase 4 will not match what their Compose files mount.
 
 ## Phase 1: Inventory the server (read-only)
 
@@ -96,11 +116,41 @@ Stop and fix the repository if any of these differ:
 - [ ] The config files listed by `docker compose ls` match what the repo deploys. Jitsi must
       include `etherpad.yml`.
 - [ ] Every writable bind mount appears in the table in Phase 4.
-- [ ] Volumes exist as `<project>_<volume>`, e.g. `authentik_database`, `pretix_db`,
-      `limesurvey_db`, `rocket-chat_mongodb_data`, `linkstack_linkstack_data`,
-      `commusic-stats_influxdb_data`, `monitoring_grafana-data`, `nextcloud_nextcloud`.
+- [ ] Inspect each running container's actual volume **name and destination** in
+      `$BACKUP/mounts-before.txt`, then compare with the target Compose configuration. Do not
+      infer the name solely from the old directory or from a Compose project's label.
 - [ ] Server copies of Compose files, `nginx.tmpl`, `vhost.d/*`, Grafana/Prometheus/Promtail
       config and pretix config contain nothing that is missing from the repos.
+
+### Existing named volumes: reuse, do not rename
+
+Docker has no volume-rename operation. The intended migration keeps each existing named volume
+in place; stopping a stack with `down` (without `-v`) does not delete it. With the same Compose
+project name and volume key, Compose normally selects the same `<project>_<key>` volume even
+when the Compose files are in a different directory.
+
+| App | Existing keys expected to be reused |
+| --- | --- |
+| authentik | `database` |
+| commusic-stats | `influxdb_data` |
+| limesurvey | `db`, `plugins`, `upload`, `config` |
+| linkstack | `linkstack_data` |
+| monitoring | `grafana-data`, `prometheus-data`; external `nextcloud_nextcloud` |
+| pretix | `db`, `app` |
+| rocket-chat | `mongodb_data` |
+
+The usual names for the first two are `authentik_database` and
+`commusic-stats_influxdb_data`, but verify every actual name and mount destination. The external
+`nextcloud_nextcloud` is shared with Nextcloud and must already exist; do not move or delete it.
+Jitsi's bind-mounted data and the other paths in Phase 4 are different: those are copied into
+**new** named volumes.
+
+If any existing name differs, **stop before cutover**. Either keep the old project name in the
+app's Doco-CD configuration, or explicitly map each affected Compose volume to its exact old
+name (using `name:` and, where appropriate, `external: true`) and validate the resulting
+configuration. If the owner or Compose labels differ, resolve those deliberately before
+deployment. Copy into a differently named volume only as a separately planned, stopped-stack
+migration with a verified backup. Never start against an accidentally created empty volume.
 
 Check running versions. The repos pin images, and **an older pin than the running version is a
 downgrade** that can break the data. Raise the pin in the repo first.
@@ -119,15 +169,27 @@ docker compose -p authentik images                                     # pin 202
 
 ### 2.1 GitHub and DNS
 
-1. DNS `A`/`AAAA` record `doco-cd.bvrn.de` pointing to the VPS.
+1. Verify `server01.bvrn.de` already points to this VPS, its HTTPS certificate is valid, and
+   `/doco-cd/` is not already in use. Inspect the live nginx configuration: this workspace
+   cannot establish what currently serves that hostname. The live proxy must use an nginx
+   template supporting `VIRTUAL_PATH` and `VIRTUAL_DEST`; the checked-in template does.
+   If this hostname already serves a site, verify that nginx-proxy explicitly routes its `/`
+   path to the intended service, rather than relying on a default server. Adding a
+   host-specific route can otherwise replace the default handling and break the existing site.
+   Resolve that before starting the gateway.
 2. Create a GitHub App in the `bvrn` org:
    - Permissions: Contents read, Metadata read, Checks read and write (for `GIT_COMMIT_STATUS`).
-   - Webhook URL `https://doco-cd.bvrn.de/v1/webhook`, **Active**, subscribed to push events.
+   - Webhook URL `https://server01.bvrn.de/doco-cd/v1/webhook`, **Active**, subscribed to push events.
    - Generate a private key.
    - **Do not install it yet.** Each app repo is added to the installation at its cutover
      (Phase 4). Never add `app-doco-cd`, so the controller cannot deploy itself.
 3. Create a fine-grained token (owner `bvrn`, Contents read-only, nine app repos). Note its expiry.
 4. No per-repository webhooks: the App has one webhook, which covers every repo it is installed on.
+
+The proxy strips `/doco-cd/` and forwards the remaining path to the gateway. Doco-CD receives its
+normal `/v1/webhook` endpoint; it does not need a base-path setting for this endpoint. API calls
+can similarly use `/doco-cd/v1/api/...`. The optional upstream Swagger UI uses root-relative
+paths and is not configured or verified for this prefix.
 
 ### 2.2 Host files
 
@@ -219,8 +281,12 @@ sudo docker compose -p doco-cd config -q
 sudo docker compose -p doco-cd up -d
 sudo docker compose -p doco-cd ps
 sudo docker logs --tail 50 doco-cd
-curl -i https://doco-cd.bvrn.de/v1/webhook     # expect 202 "Webhook ignored"
+curl -i https://server01.bvrn.de/doco-cd/v1/webhook  # expect 202 "Webhook ignored"
 ```
+
+Also verify any existing service at `https://server01.bvrn.de/` and its other paths still work.
+If the proxy template, host ownership, certificate or route conflicts differ from the
+assumptions above, stop and resolve them before enabling the App webhook.
 
 ### 2.5 Deploy helper
 
@@ -284,7 +350,8 @@ Check the image names with `docker image ls` if a `docker tag` fails. Jitsi may 
 
 Not moved: config files that live in git, Docker sockets and the host paths used by monitoring
 (`/proc`, `/sys`, `/`, `/var/run`, `/var/lib/docker`). linkstack, limesurvey, pretix,
-rocket-chat and monitoring already keep their data in named volumes.
+rocket-chat and monitoring already keep their data in named volumes, which should be reused
+without copying or renaming after the Phase 1 checks.
 
 ### Helper functions
 
@@ -312,15 +379,23 @@ backup_volumes() {
 ### Procedure for every app
 
 1. Take the database dump (table below) while the old stack is running.
-2. `cd $OLD/<app> && docker compose -p <app> down` (never `-v`).
+2. From the old app directory, stop the old stack using its **actual** verified project name
+   and Compose file list (never `-v`).
 3. `backup_volumes <app>` and `sudo tar czf $BACKUP/<app>-dir.tar.gz -C $OLD <app>`.
+   Compare the archived volume names against the inventory: the helper selects volumes by their
+   Compose project label, so it does not necessarily include external or differently labelled
+   volumes. Back up any missing app-owned volumes explicitly while their writers are stopped;
+   coordinate separately with the owner of any shared volume.
 4. Run the `migrate` commands for the app.
 5. Add `app-<app>` to the GitHub App installation ("Only select repositories"; the first one
    installs the App), then `deploy <app>`.
 6. Verify (below). On failure, roll back.
 7. Uncomment this app in `poll-config.yml` (Phase 5).
 
-Database dumps (`sudo tee` writes them into the root-only `$BACKUP`):
+For each dump below, first change into the corresponding old app directory so Compose loads its
+original files and `.env`; use the actual project name and any required `-f` options from the
+inventory. `sudo tee` writes into the root-only `$BACKUP`. With `pipefail` set as above, stop if
+any command fails.
 
 ```sh
 # authentik

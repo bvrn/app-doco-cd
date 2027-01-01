@@ -1,4 +1,4 @@
-x-doco-cd-host: &doco-cd-host doco-cd.bvrn.de
+x-doco-cd-host: &doco-cd-host server01.bvrn.de
 
 services:
   doco-cd:
@@ -39,6 +39,8 @@ services:
     read_only: true
     environment:
       VIRTUAL_HOST: *doco-cd-host
+      VIRTUAL_PATH: /doco-cd/
+      VIRTUAL_DEST: /
       VIRTUAL_PORT: 8080
       LETSENCRYPT_HOST: *doco-cd-host
     volumes:

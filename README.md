@@ -16,7 +16,12 @@ sudo install -m 600 secrets.env.example /opt/doco-cd/secrets.env   # first setup
 
 - GitHub App key at `/opt/doco-cd/doco-cd.private-key.pem`; `GITHUB_APP_ID` and a read-only
   `GIT_ACCESS_TOKEN` covering the `bvrn/app-*` repositories in `secrets.env`.
-- DNS record for `doco-cd.bvrn.de`.
+- Existing HTTPS access to `server01.bvrn.de`; the proxy routes `/doco-cd/` to the gateway.
+  Verify the live proxy template supports `VIRTUAL_PATH` and `VIRTUAL_DEST`, the certificate is
+  valid and the path is unused before starting. If the hostname already serves a site, confirm
+  it has an explicit root route rather than relying on the default server; otherwise adding it
+  may break that site. The App webhook URL is
+  `https://server01.bvrn.de/doco-cd/v1/webhook`.
 - `/etc/jitsi` (existing Jitsi configuration) stays in place.
 - The external volume `nextcloud_nextcloud` must exist (used by monitoring).
 
@@ -47,7 +52,10 @@ before its cutover. No per-repository webhooks are needed. Check `docker compose
 `name` in the app's `.doco-cd.yml`, otherwise new, empty volumes are created. Back up first and
 never use `down -v`.
 
-Copy bind-mounted data into named volumes before the first deployment:
+Existing named volumes are reused, not renamed or copied, if their actual names match the
+target Compose project and volume names. Inspect the running mounts first; see the
+[migration plan](MIGRATION-PLAN.md) if names differ. Copy these bind-mounted data directories
+into new named volumes before the first deployment:
 
 | Old path | Volume |
 | --- | --- |
