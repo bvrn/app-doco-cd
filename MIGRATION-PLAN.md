@@ -107,7 +107,11 @@ docker compose -p authentik images                                     # pin 202
 2. Create a GitHub App in the `bvrn` org:
    - Permissions: Contents read, Metadata read, Checks read and write (for `GIT_COMMIT_STATUS`).
    - Webhook URL `https://server01.bvrn.de/doco-cd/v1/webhook`, **Active**, subscribed to push events.
-   - Generate a private key.
+   - Webhook secret: leave empty for now; 2.3 generates it and you paste it into the App.
+   - After creating the App, open its settings, go to **General → Private keys** and click
+     **Generate a private key**. The browser downloads a `.pem` file. Doco-CD uses it to log in
+     to GitHub as the App. Copy it to the server (2.2), keep a copy in your password manager and
+     delete the download. It is not the webhook secret; a client secret is not needed.
    - **Do not install it yet.** Each app repo is added to the installation at its cutover
      (Phase 4). Never add `app-doco-cd`, so the controller cannot deploy itself.
 3. Create a fine-grained token (owner `bvrn`, Contents read-only, nine app repos). Note its expiry.
@@ -190,7 +194,7 @@ Then fill in by hand:
 | --- | --- |
 | `GITHUB_APP_ID` | App ID from the app's settings page |
 | `GIT_ACCESS_TOKEN` | Token from 2.1 |
-| `WEBHOOK_SECRET` | Generated; paste the same value into the GitHub App |
+| `WEBHOOK_SECRET` | Generated; **required**: paste the same value into the App's **Webhook secret** field and save |
 | `API_KEYS` | Generated; its `key` is used to trigger deployments |
 | `APPRISE_NOTIFY_URLS` | Optional, e.g. a `mailtos://` URL |
 | `ROCKET_CHAT_REG_TOKEN` | Optional, normally empty |
