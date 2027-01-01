@@ -27,15 +27,6 @@ directories until the observation period ends; **add an app to the GitHub App in
 at its cutover** (the webhook deploys every installed repo, even one that is commented out in
 `poll-config.yml`).
 
-## Phase 0: Repository changes (done)
-
-Nothing to do here. All repository changes are committed and pushed:
-
-- Authentik, nginx proxy, ComMusic imports and Jitsi (`/etc/jitsi`) use named volumes. The data
-  on the server is **not** copied yet; that happens per app in Phase 4.
-- pretix has a 15 minute deployment timeout for its image build.
-- Jitsi's `docker-compose.override.yml` is tracked despite the upstream `.gitignore`.
-
 ## Phase 1: Inventory the server (read-only)
 
 ```sh

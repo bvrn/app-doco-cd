@@ -2,7 +2,6 @@
 
 One controller for the BVRN VPS, one `app-*` repository per application. The model, secret
 handling, cutover and rollback steps are described in the [migration plan](MIGRATION-PLAN.md).
-Apply its Phase 0 before the first deployment.
 
 ## Host prerequisites
 
