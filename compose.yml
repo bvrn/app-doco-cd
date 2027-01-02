@@ -1,5 +1,9 @@
 x-doco-cd-host: &doco-cd-host server01.bvrn.de
 
+# Fixed project name, independent of the checkout directory. Doco-CD also uses it to
+# recognise its own stack for self-updates.
+name: doco-cd
+
 services:
   doco-cd:
     image: ghcr.io/kimdre/doco-cd:0.144.0
@@ -9,8 +13,7 @@ services:
       apprise:
         condition: service_healthy
     env_file:
-      - path: /opt/doco-cd/secrets.env
-        required: false
+      - /opt/doco-cd/secrets.env
     environment:
       TZ: Europe/Berlin
       DOCO_CD_HOST: *doco-cd-host
@@ -20,18 +23,25 @@ services:
       APPRISE_NOTIFY_REPEAT_INTERVAL: 1h
       POLL_CONFIG_FILE: /config/poll-config.yml
       PASS_ENV: "true"
-      SELF_UPDATE_ENABLED: "false"
+      SELF_UPDATE_ENABLED: "true"
     volumes:
       - data:/data
       - ./poll-config.yml:/config/poll-config.yml:ro
       - /opt/doco-cd/doco-cd.private-key.pem:/run/secrets/doco-cd.private-key.pem:ro
       - /var/run/docker.sock:/var/run/docker.sock
+      # read by Doco-CD itself when it redeploys this stack
+      - /opt/doco-cd/secrets.env:/opt/doco-cd/secrets.env:ro
     networks:
       - prometheus
       - notifications
       - controller
     cap_drop:
       - ALL
+    healthcheck: # runs the image's built-in check; a failing update is rolled back
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
   webhook-gateway:
     image: node:26.15.1-alpine
     restart: unless-stopped
@@ -81,3 +91,4 @@ networks:
 volumes:
   data:
     name: doco-cd_data
+    external: true

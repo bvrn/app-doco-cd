@@ -9,7 +9,7 @@ set -o pipefail                         # fail if a database dump in a pipeline 
 export OLD=/path/to/old/compose-dirs     # parent of authentik/, monitoring/, ...
 export CTRL=/opt/doco-cd/app-doco-cd     # controller checkout
 export BACKUP=/root/bvrn-backup
-export APPS="nginx-letsencrypt-proxy linkstack limesurvey authentik commusic-stats monitoring rocket-chat pretix jitsi-meet"
+export APPS="nginx-letsencrypt-proxy linkstack limesurvey authentik commusic-stats monitoring rocket-chat pretix"
 sudo install -d -m 700 $BACKUP
 ```
 
@@ -40,8 +40,7 @@ done | sudo tee $BACKUP/mounts-before.txt
 Stop and fix the repository if any of these differ:
 
 - [ ] Project names equal the `name` in each `.doco-cd.yml` (same as `$APPS`).
-- [ ] The config files listed by `docker compose ls` match what the repo deploys. Jitsi must
-      include `etherpad.yml`.
+- [ ] The config files listed by `docker compose ls` match what the repo deploys.
 - [ ] Every writable bind mount appears in the table in Phase 4.
 - [ ] Inspect each running container's actual volume **name and destination** in
       `$BACKUP/mounts-before.txt`, then compare with the target Compose configuration. Do not
@@ -69,7 +68,7 @@ when the Compose files are in a different directory.
 The usual names for the first two are `authentik_database` and
 `commusic-stats_influxdb_data`, but verify every actual name and mount destination. The external
 `nextcloud_nextcloud` is shared with Nextcloud and must already exist; do not move or delete it.
-Jitsi's bind-mounted data and the other paths in Phase 4 are different: those are copied into
+The bind-mounted paths in Phase 4 are different: those are copied into
 **new** named volumes.
 
 If any existing name differs, **stop before cutover**. Either keep the old project name in the
@@ -113,7 +112,7 @@ docker compose -p authentik images                                     # pin 202
      to GitHub as the App. Copy it to the server (2.2), keep a copy in your password manager and
      delete the download. It is not the webhook secret; a client secret is not needed.
    - **Do not install it yet.** Each app repo is added to the installation at its cutover
-     (Phase 4). Never add `app-doco-cd`, so the controller cannot deploy itself.
+     (Phase 4); `app-doco-cd` itself is added in 2.6.
 3. No per-repository webhooks: the App has one webhook, which covers every repo it is installed on.
 
 The proxy strips `/doco-cd/` and forwards the remaining path to the gateway. Doco-CD receives its
@@ -126,6 +125,7 @@ paths and is not configured or verified for this prefix.
 ```sh
 sudo install -d /opt/doco-cd
 sudo git clone https://github.com/bvrn/app-doco-cd.git $CTRL
+docker volume create doco-cd_data
 sudo install -m 600 /path/to/app.private-key.pem /opt/doco-cd/doco-cd.private-key.pem
 for n in proxy grafana prometheus; do docker network inspect $n >/dev/null 2>&1 || docker network create $n; done
 ```
@@ -168,7 +168,6 @@ mapping = {
     "monitoring": {k: "MONITORING_" + k for k in ("GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET", "COMMUSIC_INFLUXDB_TOKEN", "NEXTCLOUD_AUTH_TOKEN")},
     "limesurvey": {"LIMESURVEY_DB_PASSWORD": None, "LIMESURVEY_ADMIN_PASSWORD": None, "MYSQL_ROOT_PASSWORD": "LIMESURVEY_MYSQL_ROOT_PASSWORD"},
     "pretix": {"POSTGRES_PASSWORD": "PRETIX_POSTGRES_PASSWORD", "PRETIX_MAIL_PASSWORD": None},
-    "jitsi-meet": {k + "_PASSWORD": f"JITSI_{k}_PASSWORD" for k in ("JICOFO_AUTH", "JVB_AUTH", "JIGASI_XMPP", "JIBRI_RECORDER", "JIBRI_XMPP")},
 }
 for app, keys in mapping.items():
     source = env(app)
@@ -205,9 +204,9 @@ nothing.
 
 ```sh
 cd $CTRL
-sudo docker compose -p doco-cd config -q
-sudo docker compose -p doco-cd up -d
-sudo docker compose -p doco-cd ps
+sudo docker compose config -q
+sudo docker compose up -d
+sudo docker compose ps
 sudo docker logs --tail 50 doco-cd
 curl -i https://server01.bvrn.de/doco-cd/v1/webhook  # expect 202 "Webhook ignored"
 ```
@@ -242,6 +241,24 @@ deploy() {
 
 It uses the internal Docker network, so it also works while the proxy is down.
 
+### 2.6 Enable self-update
+
+Doco-CD then deploys its own stack from `main`, so image updates no longer need the VPS. Do this
+before the first app cutover to find problems while nothing depends on it.
+
+1. Add `app-doco-cd` to the GitHub App installation ("Only select repositories"; this installs it).
+2. Uncomment the `app-doco-cd` entry in `poll-config.yml`, commit and push.
+3. Watch `sudo docker logs -f doco-cd`. The container is replaced with a short restart; if the new
+   one is unhealthy, the previous one is restored. Check `sudo docker ps` afterwards: there must be
+   exactly one `doco-cd` container, and it must be healthy.
+
+From now on `main` is the source of truth; `$CTRL` is only needed for recovery and secrets.
+After editing `secrets.env`, run `cd $CTRL && sudo git pull && sudo docker compose up -d`.
+Never run `up -d` from an outdated checkout, as that would downgrade the controller.
+
+For automatic image update pull requests, the Renovate GitHub app must be installed on the
+`bvrn` repositories (`renovate.json` is already there). Merging a pull request deploys it.
+
 ## Phase 3: Preparation (no downtime)
 
 ```sh
@@ -256,13 +273,12 @@ docker tag commusic-stats-importer commusic-stats-importer:pre-migration
 for a in $APPS; do
   ( cd /opt/doco-cd/preflight/$a
     files=$(sed -n '/^compose_files:/,/^[a-z_]*:/s/^  - /-f /p' .doco-cd.yml)
-    c="sudo env CONFIG=/etc/jitsi HTTP_PORT=127.0.0.200:1234 HTTPS_PORT=127.0.0.200:1235 docker compose -p $a --env-file /opt/doco-cd/secrets.env $files"
+    c="sudo docker compose -p $a --env-file /opt/doco-cd/secrets.env $files"
     echo "== $a"; $c config -q && $c pull --ignore-buildable && $c build )
 done
 ```
 
-Check the image names with `docker image ls` if a `docker tag` fails. Jitsi may warn about unset
-`ETHERPAD_*` variables here; Doco-CD gets them from `.doco-cd.yml`.
+Check the image names with `docker image ls` if a `docker tag` fails.
 
 ## Phase 4: Per-app cutover
 
@@ -278,13 +294,6 @@ Check the image names with `docker image ls` if a `docker tag` fails. Jitsi may 
 | authentik | `certs` | `authentik_certs` |
 | authentik | `custom-templates` | `authentik_custom_templates` |
 | commusic-stats | `imports` | `commusic-stats_imports` |
-| jitsi-meet | `/etc/jitsi/web` | `jitsi-meet_web` |
-| jitsi-meet | `/etc/jitsi/web/crontabs` | `jitsi-meet_web_crontabs` |
-| jitsi-meet | `/etc/jitsi/transcripts` | `jitsi-meet_transcripts` |
-| jitsi-meet | `/etc/jitsi/prosody/config` | `jitsi-meet_prosody_config` |
-| jitsi-meet | `/etc/jitsi/prosody/prosody-plugins-custom` | `jitsi-meet_prosody_plugins` |
-| jitsi-meet | `/etc/jitsi/jicofo` | `jitsi-meet_jicofo` |
-| jitsi-meet | `/etc/jitsi/jvb` | `jitsi-meet_jvb` |
 
 Not moved: config files that live in git, Docker sockets and the host paths used by monitoring
 (`/proc`, `/sys`, `/`, `/var/run`, `/var/lib/docker`). linkstack, limesurvey, pretix,
@@ -363,7 +372,6 @@ Check that every dump is non-empty before running `down`.
 | 6 | monitoring | none | Grafana SSO, dashboards, all Prometheus targets up, ComMusic datasource |
 | 7 | rocket-chat | none | Login, history, file uploads, send a message |
 | 8 | pretix | none | Login with 2FA, events, PDF ticket download, test mail |
-| 9 | jitsi-meet | see below | Three participants from different networks, audio/video, Etherpad |
 
 ```sh
 # 1 nginx (all sites are down until the deploy finishes)
@@ -377,19 +385,9 @@ migrate authentik custom_templates $OLD/authentik/custom-templates
 
 # 5 commusic-stats
 migrate commusic-stats imports $OLD/commusic-stats/imports
-
-# 9 jitsi-meet (skip a line only if the source directory never existed)
-J=jitsi-meet; S=/etc/jitsi
-migrate $J web $S/web
-migrate $J web_crontabs $S/web/crontabs
-migrate $J transcripts $S/transcripts
-migrate $J prosody_config $S/prosody/config
-migrate $J prosody_plugins $S/prosody/prosody-plugins-custom
-migrate $J jicofo $S/jicofo
-migrate $J jvb $S/jvb
 ```
 
-After step 4 or 9 check that nothing still uses a bind mount for data:
+After step 4 check that nothing still uses a bind mount for data:
 
 ```sh
 docker ps -q | xargs docker inspect --format '{{.Name}}{{range .Mounts}}{{if eq .Type "bind"}} {{.Source}}{{end}}{{end}}'
@@ -407,24 +405,18 @@ docker run --rm -v commusic-stats_imports:/t -v "$PWD":/s:ro alpine cp /s/verein
 ## Phase 5: Turn on automation
 
 After each verified app, uncomment its three lines in `poll-config.yml` (polling every 300 s is
-the fallback for a missed webhook), commit, push, then:
-
-```sh
-cd $CTRL && sudo git pull --ff-only
-sudo docker compose -p doco-cd up -d --force-recreate doco-cd
-```
-
-`--force-recreate` is needed because the single-file mount otherwise keeps the old file.
+the fallback for a missed webhook), commit and push. Self-update (2.6) applies it: Doco-CD sees
+the changed file and restarts itself briefly. Check `sudo docker logs doco-cd`.
 
 The webhook already works for this app since it was added to the installation. Check it on the
 first one: push a harmless change and check the App's recent deliveries, the Doco-CD log and the
-check run. When all nine apps are migrated, reboot once in a maintenance window and verify all
+check run. When all eight apps are migrated, reboot once in a maintenance window and verify all
 sites.
 
 ## Rollback
 
 ```sh
-sudo docker compose -p doco-cd stop doco-cd        # stops redeploys
+sudo docker stop doco-cd                           # stops redeploys
 docker compose -p <app> down                       # never -v
 # only pretix / commusic-stats:
 docker tag pretix-app:pre-migration pretix-app
@@ -432,18 +424,20 @@ docker tag commusic-stats-importer:pre-migration commusic-stats-importer
 cd $OLD/<app> && docker compose up -d
 ```
 
-For jitsi add `-f docker-compose.yml -f docker-compose.override.yml -f etherpad.yml`. Before
-starting Doco-CD again, remove the repo from the GitHub App installation (suspend the App if it is
-the only one) and comment the app out in `poll-config.yml`.
+Before
+starting Doco-CD again (`sudo docker start doco-cd`), remove the app repo from the GitHub App
+installation, comment the app out in `poll-config.yml` and push.
 
 - The old stack reads the old directories. Changes written to the new volumes after cutover
-  (uploads, renewed certificates, meeting accounts, CSV files) must be copied back.
+  (uploads, renewed certificates, CSV files) must be copied back.
 - Database volumes are shared by old and new stacks. If a newer image migrated the schema,
   restore the dump or volume archive from `$BACKUP`.
 
 ## Cleanup (after two to four weeks)
 
 - Copy `$BACKUP` off the server first, then delete it when no longer needed.
-- Remove the old directories, `/etc/jitsi`, `/opt/doco-cd/preflight` and the
+- Remove the old directories, `/opt/doco-cd/preflight` and the
   `*:pre-migration` image tags.
+- Jitsi is no longer used: if it still runs, stop it with `docker compose down` in its old
+  directory. Delete `/etc/jitsi` and its images once you are sure you need nothing from them.
 - Add regular backups for the named volumes and databases.

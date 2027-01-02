@@ -1,0 +1,5 @@
+name: doco-cd
+reference: main
+compose_files:
+  - compose.yml
+timeout: 300

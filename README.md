@@ -9,6 +9,7 @@ handling, cutover and rollback steps are described in the [migration plan](MIGRA
 docker network create proxy       # skip networks that already exist
 docker network create prometheus
 docker network create grafana
+docker volume create doco-cd_data
 sudo install -d /opt/doco-cd
 sudo install -m 600 secrets.env.example /opt/doco-cd/secrets.env   # first setup only, then fill in
 ```
@@ -21,10 +22,17 @@ sudo install -m 600 secrets.env.example /opt/doco-cd/secrets.env   # first setup
   it has an explicit root route rather than relying on the default server; otherwise adding it
   may break that site. The App webhook URL is
   `https://server01.bvrn.de/doco-cd/v1/webhook`.
-- Keep `/etc/jitsi` until its data is copied into volumes and verified.
 - The external volume `nextcloud_nextcloud` must exist (used by monitoring).
 
-Start manually with `docker compose --project-name doco-cd up -d`. The proxy must already be running.
+Start the first time with `sudo docker compose up -d` in the checkout.
+
+## Updates
+
+Doco-CD updates itself: a change merged into `main` of this repository (for example a Renovate
+image bump) is deployed like any app, with a short restart and a rollback if the new version is
+unhealthy. This needs the repository in the GitHub App installation and in `poll-config.yml`.
+Changes to `/opt/doco-cd/secrets.env` are not in git; apply them with
+`sudo git pull && sudo docker compose up -d` in the checkout.
 
 ## Secrets mapping
 
@@ -40,7 +48,6 @@ Copy values from the old `.env` files. Single-quote values containing `$` or `#`
 | limesurvey `MYSQL_ROOT_PASSWORD` | `LIMESURVEY_MYSQL_ROOT_PASSWORD` |
 | pretix `POSTGRES_PASSWORD` | `PRETIX_POSTGRES_PASSWORD` |
 | pretix `PRETIX_MAIL_PASSWORD` | unchanged |
-| jitsi-meet `*_PASSWORD` | prefixed `JITSI_` |
 
 ## Cutover
 
@@ -71,11 +78,10 @@ docker volume create <volume>
 docker run --rm -v <volume>:/target -v /old/path:/source:ro alpine cp -a /source/. /target/
 ```
 
-The ComMusic CSV files and Jitsi's `/etc/jitsi` data also move into volumes, see the
+The ComMusic CSV files also move into a volume, see the
 [migration plan](MIGRATION-PLAN.md).
 
 ## Notes
 
 - Rocket.Chat uses `bitnamilegacy/mongodb`, as `bitnami/mongodb:6.0` is no longer published.
   It receives no updates; plan a move to the official `mongo` image.
-- Jitsi takes non-secret settings from its `.doco-cd.yml`; `doco-helper.sh` does not load them.
